@@ -37,9 +37,24 @@ export function StageTracker({
           ? PIPELINE_STAGES.length
           : PIPELINE_STAGES.findIndex((step) => step.key === stage);
   const unanchoredFailure = status === "failed" && currentIndex === -1;
+  // `queued` and `claimed` both render every step as pending, which on its own
+  // is a silent grey list indistinguishable from a broken page. Say out loud
+  // that the analysis is alive and what it is waiting on.
+  const waitingNotice =
+    status === "queued"
+      ? "Waiting for an available worker — analyses run one at a time."
+      : status === "running" && currentIndex === -1
+        ? "Starting…"
+        : null;
 
   return (
     <div>
+      {waitingNotice && (
+        <p className="mb-3 flex items-center gap-2 text-sm text-slate-600">
+          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-600" />
+          {waitingNotice}
+        </p>
+      )}
       <ol className="space-y-1">
         {PIPELINE_STAGES.map((step, index) => {
           let state: StepState = "pending";

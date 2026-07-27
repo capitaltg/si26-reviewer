@@ -51,6 +51,41 @@ describe("StageTracker", () => {
     ]);
   });
 
+  it("says a queued analysis is waiting for a worker", () => {
+    const html = renderToStaticMarkup(
+      <StageTracker status="queued" stage={null} stageDetail={null} error={null} />,
+    );
+
+    expect(html).toContain("Waiting for an available worker");
+  });
+
+  it("says a claimed job is starting rather than showing a silent grey list", () => {
+    const html = renderToStaticMarkup(
+      <StageTracker
+        status="running"
+        stage="claimed"
+        stageDetail={null}
+        error={null}
+      />,
+    );
+
+    expect(html).toContain("Starting");
+  });
+
+  it("does not claim to be waiting once a real stage is underway", () => {
+    const html = renderToStaticMarkup(
+      <StageTracker
+        status="running"
+        stage="vision"
+        stageDetail="enriching deck pages with vision descriptions"
+        error={null}
+      />,
+    );
+
+    expect(html).not.toContain("Waiting for an available worker");
+    expect(html).not.toContain("Starting");
+  });
+
   it("checks every step when the analysis is complete", () => {
     const html = renderToStaticMarkup(
       <StageTracker status="complete" stage="done" stageDetail={null} error={null} />,
