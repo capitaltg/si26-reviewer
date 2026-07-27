@@ -33,6 +33,22 @@ the model must emit each property, using `null` when there is no value.
 The existing `additionalProperties: False` declarations remain at the root,
 requirement-item, and `deck_scope` object levels.
 
+Strict schemas also use a restricted JSON Schema dialect, so two further
+changes are needed beyond the `required` lists:
+
+- **`minimum` must be removed.** Numeric bounds are not part of the strict
+  dialect. A live probe of this schema with only the `required` change applied
+  returns `400 tools.0.custom: For 'integer' type, property 'minimum' is not
+  supported`, so leaving `minimum: 1` on `source_document` and `page_no` fails
+  every extraction call. Both bounds move into the property descriptions and
+  stay enforced by the Pydantic `Field(ge=1)` constraints.
+- **Nullable types are spelled `anyOf`.** The list form
+  (`{"type": ["string", "null"]}`) is accepted by the endpoint today, but it is
+  outside the documented dialect and the SDK's own strict-schema transform has
+  no branch for it, so `weight`, `supersedes_key`, and `factor_ref` use
+  `{"anyOf": [{"type": "string"}, {"type": "null"}]}`. This change is defensive
+  rather than required.
+
 ## Parsing and validation
 
 Keep `_coerce_stringified_containers` as a backward-compatible defensive layer
