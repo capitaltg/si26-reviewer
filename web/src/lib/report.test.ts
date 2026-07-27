@@ -610,4 +610,84 @@ describe("loadReport", () => {
       ["deck_context", ["M.3.1"]],
     ]);
   });
+
+  it("reports every reviewer, distinguishing no findings from never having run", async () => {
+    const userId = await createUser();
+    const analysisId = await createAnalysis(userId, "complete");
+    const solicitationId = await createSolicitation(analysisId);
+    await createDeck(analysisId);
+
+    // Compliance is gated and produces a finding.
+    await createRequirement(analysisId, solicitationId, { ref: "L.1" });
+    await createGapFinding(analysisId, "compliance");
+    // The evaluator is gated by a Section M record but raises nothing.
+    await createRequirement(analysisId, solicitationId, {
+      source: "M",
+      ref: "M.1",
+      obligationSide: "government",
+    });
+    // Nothing gates the technical reviewer: no SOW record was extracted at all,
+    // so it never ran and its empty section must say so rather than vanish.
+
+    const result = await loadReport(userId, analysisId);
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+
+    expect(
+      result.model.reviewerGroups.map((group) => [group.reviewer, group.status]),
+    ).toEqual([
+      ["compliance", "has_findings"],
+      ["technical", "not_applicable"],
+      ["evaluator", "no_findings"],
+    ]);
+  });
+
+  it("gates the evaluator on a Section M record the classifier called administrative", async () => {
+    const userId = await createUser();
+    const analysisId = await createAnalysis(userId, "complete");
+    const solicitationId = await createSolicitation(analysisId);
+    await createDeck(analysisId);
+
+    // `applies_to` drifts between `deck` and `administrative` for the same
+    // Section M record across runs. The worker admits both, so the report must
+    // not claim the evaluator was skipped when only the unstable label moved.
+    await createRequirement(analysisId, solicitationId, {
+      source: "M",
+      ref: "M.3.4",
+      appliesTo: "administrative",
+      obligationSide: "government",
+    });
+
+    const result = await loadReport(userId, analysisId);
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+
+    const evaluator = result.model.reviewerGroups.find(
+      (group) => group.reviewer === "evaluator",
+    );
+    expect(evaluator?.status).toBe("no_findings");
+  });
+
+  it("does not gate the evaluator on records handled by another component", async () => {
+    const userId = await createUser();
+    const analysisId = await createAnalysis(userId, "complete");
+    const solicitationId = await createSolicitation(analysisId);
+    await createDeck(analysisId);
+
+    await createRequirement(analysisId, solicitationId, {
+      source: "M",
+      ref: "M.cover",
+      appliesTo: "other_component",
+      obligationSide: "government",
+    });
+
+    const result = await loadReport(userId, analysisId);
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+
+    const evaluator = result.model.reviewerGroups.find(
+      (group) => group.reviewer === "evaluator",
+    );
+    expect(evaluator?.status).toBe("not_applicable");
+  });
 });

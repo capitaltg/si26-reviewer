@@ -60,6 +60,7 @@ const model: ReportModel = {
   reviewerGroups: [
     {
       reviewer: "compliance",
+      status: "has_findings",
       findings: [
         {
           id: "44444444-4444-4444-4444-444444444444",
@@ -89,6 +90,7 @@ const model: ReportModel = {
     },
     {
       reviewer: "technical",
+      status: "has_findings",
       findings: [
         {
           id: "77777777-7777-7777-7777-777777777777",
@@ -221,5 +223,42 @@ describe("ReportView", () => {
     );
 
     expect(html).toContain(">covered</span>");
+  });
+
+  it("says a skipped reviewer was not run instead of omitting it", () => {
+    const withSkipped: ReportModel = {
+      ...model,
+      reviewerGroups: [
+        ...model.reviewerGroups,
+        { reviewer: "evaluator", status: "not_applicable", findings: [] },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <ReportView model={withSkipped} analysisId={withSkipped.analysisId} />,
+    );
+
+    expect(html).toContain('data-reviewer-status="not_applicable"');
+    expect(html).toContain("Not run");
+    // An empty section must not read as a clean bill of health.
+    expect(html).toContain("not a sign that the deck is sound");
+  });
+
+  it("distinguishes a reviewer that ran and found nothing from one that was skipped", () => {
+    const withEmpty: ReportModel = {
+      ...model,
+      reviewerGroups: [
+        ...model.reviewerGroups,
+        { reviewer: "evaluator", status: "no_findings", findings: [] },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <ReportView model={withEmpty} analysisId={withEmpty.analysisId} />,
+    );
+
+    expect(html).toContain('data-reviewer-status="no_findings"');
+    expect(html).toContain("Ran, no findings");
+    expect(html).not.toContain("Not run");
   });
 });

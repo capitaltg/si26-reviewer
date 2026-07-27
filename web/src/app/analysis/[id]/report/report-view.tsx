@@ -37,6 +37,16 @@ const REVIEWER_LABEL: Record<ReviewerGroup["reviewer"], string> = {
   evaluator: "Evaluator",
 };
 
+// What each reviewer needs in order to run at all. Shown when it produced no
+// findings, so an empty section never reads as a clean bill of health.
+const REVIEWER_REQUIRES: Record<ReviewerGroup["reviewer"], string> = {
+  compliance:
+    "no deck-applicable Section L, presentation-limit, or FAR/DFARS requirements were found",
+  technical:
+    "no deck-applicable SOW/PWS requirements were found — check that the PWS attachment was uploaded",
+  evaluator: "no Section M evaluation factors were found",
+};
+
 const APPLICABILITY_LABEL: Record<ApplicabilityGroupKind, string> = {
   other_component: "Handled by another submission component",
   administrative: "Administrative or not deck-applicable",
@@ -430,10 +440,24 @@ export function ReportView({
         </p>
         <div className="space-y-6">
           {model.reviewerGroups.map((group) => (
-            <div key={group.reviewer}>
+            <div key={group.reviewer} data-reviewer-status={group.status}>
               <h3 className="mb-2 font-medium">
                 {REVIEWER_LABEL[group.reviewer]}
               </h3>
+              {group.status === "not_applicable" && (
+                <p className="rounded border border-dashed border-slate-300 bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                  <span className="font-medium">Not run</span> —{" "}
+                  {REVIEWER_REQUIRES[group.reviewer]}. This reviewer was skipped,
+                  so its absence here is not a sign that the deck is sound on
+                  these grounds.
+                </p>
+              )}
+              {group.status === "no_findings" && (
+                <p className="rounded border border-dashed border-slate-300 bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                  <span className="font-medium">Ran, no findings</span> — this
+                  reviewer assessed the deck and raised nothing material.
+                </p>
+              )}
               <ul className="space-y-3">
                 {group.findings.map((finding) => {
                   const clusterLabel = finding.clusterId
