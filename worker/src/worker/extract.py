@@ -127,8 +127,16 @@ class ExtractionResult(BaseModel):
     deck_scope: DeckScope
 
 
+# Strict tool use constrains generation to this schema, so `requirements`
+# arrives as a native array and `deck_scope` as an object instead of relying on
+# probabilistic adherence. Strict schemas are a restricted JSON Schema dialect:
+# every object property must appear in `required` (use a nullable type for
+# semantically optional fields), `additionalProperties` must be False, nullable
+# types are spelled `anyOf`, and numeric bounds like `minimum` are not
+# supported — express those in the description and enforce them in Pydantic.
 EXTRACTION_TOOL = {
     "name": "record_extraction",
+    "strict": True,
     "description": (
         "Record every solicitation requirement, factor, limit, clause, "
         "or non-obligation amendment change with its source citation."
@@ -147,8 +155,10 @@ EXTRACTION_TOOL = {
                         },
                         "source_document": {
                             "type": "integer",
-                            "minimum": 1,
-                            "description": "1-based [doc N] handle from the prompt.",
+                            "description": (
+                                "1-based [doc N] handle from the prompt; "
+                                "must be 1 or greater."
+                            ),
                         },
                         "source": {
                             "type": "string",
@@ -169,7 +179,13 @@ EXTRACTION_TOOL = {
                                 "from the cited page that supports this requirement."
                             ),
                         },
-                        "page_no": {"type": "integer", "minimum": 1},
+                        "page_no": {
+                            "type": "integer",
+                            "description": (
+                                "1-based page number within the cited document; "
+                                "must be 1 or greater."
+                            ),
+                        },
                         "applies_to": {
                             "type": "string",
                             "enum": ["deck", "other_component", "administrative"],
@@ -183,8 +199,11 @@ EXTRACTION_TOOL = {
                             "enum": ["quoter", "government"],
                         },
                         "classification_rationale": {"type": "string"},
-                        "weight": {"type": ["string", "null"]},
-                        "supersedes_key": {"type": ["string", "null"]},
+                        # Semantically optional: emit null when there is no value.
+                        "weight": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                        "supersedes_key": {
+                            "anyOf": [{"type": "string"}, {"type": "null"}]
+                        },
                     },
                     "required": [
                         "key",
@@ -198,6 +217,8 @@ EXTRACTION_TOOL = {
                         "obligation_type",
                         "obligation_side",
                         "classification_rationale",
+                        "weight",
+                        "supersedes_key",
                     ],
                     "additionalProperties": False,
                 },
@@ -206,7 +227,7 @@ EXTRACTION_TOOL = {
                 "type": "object",
                 "properties": {
                     "resolved": {"type": "boolean"},
-                    "factor_ref": {"type": ["string", "null"]},
+                    "factor_ref": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                     "rationale": {"type": "string"},
                 },
                 "required": ["resolved", "factor_ref", "rationale"],
@@ -460,11 +481,14 @@ def _validate_result(
 def _coerce_stringified_containers(tool_input):
     """Recover container fields a model returned as a JSON-encoded *string*.
 
+    Strict tool use (see ``EXTRACTION_TOOL``) makes this unnecessary for current
+    responses; it stays as a defensive layer for non-strict historical output.
     Models sometimes emit ``requirements``/``deck_scope`` as a stringified
     array/object (e.g. ``'[{...}]'``) inside the tool input instead of a native
     list/object. The string is itself valid JSON, so decode it back to the
-    structure the schema expects; anything that is not a decodable JSON string
-    is left untouched so genuine validation errors still surface.
+    structure the schema expects. A field that is a string but not decodable
+    JSON raises ``ExtractionError`` carrying the decoder location, rather than
+    being repaired or downgraded to a generic Pydantic list-type error.
     """
 
     if not isinstance(tool_input, dict):
@@ -472,11 +496,19 @@ def _coerce_stringified_containers(tool_input):
     coerced = dict(tool_input)
     for field in ("requirements", "deck_scope"):
         value = coerced.get(field)
-        if isinstance(value, str):
+        # Tool adapters can serialize an already-stringified container more
+        # than once. Unwrap JSON layers until the result is not a string, and
+        # surface a malformed layer with its exact decoder location.
+        while isinstance(value, str):
             try:
-                coerced[field] = json.loads(value)
-            except (ValueError, TypeError):
-                pass
+                value = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ExtractionError(
+                    f"invalid JSON-stringified extraction field {field!r}: "
+                    f"{exc.msg} at line {exc.lineno} column {exc.colno} "
+                    f"(char {exc.pos})"
+                ) from exc
+        coerced[field] = value
     return coerced
 
 

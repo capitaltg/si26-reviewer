@@ -1,4 +1,5 @@
 import copy
+import json
 
 import psycopg
 import pytest
@@ -291,8 +292,6 @@ def _requirement_rows(conn, analysis_id):
 
 
 def test_read_tool_result_coerces_stringified_containers():
-    import json
-
     valid = _valid_input()
     # A looser model may return the array/object as a JSON-encoded string
     # instead of a native list/object. It must be recovered, not rejected.
@@ -306,6 +305,80 @@ def test_read_tool_result_coerces_stringified_containers():
     assert len(result.requirements) == len(valid["requirements"])
     assert result.deck_scope.resolved is True
     assert result.deck_scope.factor_ref == "Factor 3"
+
+
+def test_read_tool_result_coerces_double_stringified_requirements():
+    valid = _valid_input()
+    stringified = {
+        "requirements": json.dumps(json.dumps(valid["requirements"])),
+        "deck_scope": valid["deck_scope"],
+    }
+
+    result = extract._read_tool_result(_FakeMessage("tool_use", stringified))
+
+    assert len(result.requirements) == len(valid["requirements"])
+
+
+def test_read_tool_result_coerces_triple_stringified_requirements():
+    valid = _valid_input()
+    stringified = {
+        "requirements": json.dumps(json.dumps(json.dumps(valid["requirements"]))),
+        "deck_scope": valid["deck_scope"],
+    }
+
+    result = extract._read_tool_result(_FakeMessage("tool_use", stringified))
+
+    assert len(result.requirements) == len(valid["requirements"])
+
+
+def test_extraction_tool_requests_strict_generation():
+    assert extract.EXTRACTION_TOOL["strict"] is True
+
+
+def test_extraction_tool_schema_satisfies_strict_requirements():
+    schema = extract.EXTRACTION_TOOL["input_schema"]
+    item = schema["properties"]["requirements"]["items"]
+    deck_scope = schema["properties"]["deck_scope"]
+
+    # Strict schemas require every property listed in `required` — including
+    # the nullable, semantically optional ones — at every object level.
+    for level in (schema, item, deck_scope):
+        assert level["additionalProperties"] is False
+        assert set(level["required"]) == set(level["properties"])
+
+    assert {"weight", "supersedes_key"} <= set(item["required"])
+
+    # Nullable fields use `anyOf`, and unsupported numeric bounds like
+    # `minimum` must not appear anywhere in a strict schema.
+    for name in ("weight", "supersedes_key"):
+        assert item["properties"][name] == {
+            "anyOf": [{"type": "string"}, {"type": "null"}]
+        }
+    assert deck_scope["properties"]["factor_ref"] == {
+        "anyOf": [{"type": "string"}, {"type": "null"}]
+    }
+    assert "minimum" not in json.dumps(schema)
+
+
+def test_read_tool_result_reports_malformed_stringified_json_location():
+    valid = _valid_input()
+    # Truncated mid-object: the string is not decodable JSON, so the precise
+    # decoder location must survive instead of a generic list-type error.
+    malformed = json.dumps(valid["requirements"])[:120]
+
+    with pytest.raises(extract.ExtractionError) as excinfo:
+        extract._read_tool_result(
+            _FakeMessage(
+                "tool_use",
+                {"requirements": malformed, "deck_scope": valid["deck_scope"]},
+            )
+        )
+
+    message = str(excinfo.value)
+    assert "'requirements'" in message
+    assert "line 1 column" in message
+    assert "char " in message
+    assert "list_type" not in message
 
 
 def test_run_extraction_resolves_document_handles_and_supersession(conn, monkeypatch):
@@ -583,11 +656,15 @@ def test_run_extraction_allows_omitted_optional_fields(conn, monkeypatch):
     row = _requirement_rows(conn, analysis_id)[0]
     assert row[6] is None
     assert row[7] is None
-    required = messages.calls[0]["tools"][0]["input_schema"]["properties"][
+    # Strict generation requires the model to emit these properties, so they are
+    # listed in `required` with a nullable type; parsing still tolerates their
+    # absence in non-strict historical responses via the Pydantic defaults above.
+    item = messages.calls[0]["tools"][0]["input_schema"]["properties"][
         "requirements"
-    ]["items"]["required"]
-    assert "weight" not in required
-    assert "supersedes_key" not in required
+    ]["items"]
+    assert {"weight", "supersedes_key"} <= set(item["required"])
+    for name in ("weight", "supersedes_key"):
+        assert {"type": "null"} in item["properties"][name]["anyOf"]
 
 
 @pytest.mark.parametrize(
