@@ -196,13 +196,22 @@ REVIEWER_SPECS = (
     ReviewerSpec(
         reviewer="evaluator",
         primary_sources=("M",),
-        primary_applies_to=("deck",),
+        # `applies_to` is the least stable classification axis: the same Section M
+        # record ("Section 3.4 -- Factor 3 confidence rating") came back `deck` on
+        # one run and `administrative` on the next. Because that axis was the only
+        # thing gating this reviewer, a single flip made `_load_primary` return
+        # nothing and skipped the evaluator outright -- 13 findings on one run, 0
+        # on the next, from byte-identical input. Section M records are evaluation
+        # criteria either way, so admit both labels; SHARED_INSTRUCTIONS still
+        # holds Government-side records to evidence-backed observations. Only
+        # `other_component` stays out, since that really is another component's job.
+        primary_applies_to=("deck", "administrative"),
         primary_obligation_types=("content", "constraint"),
         primary_obligation_sides=("government",),
         matrix_sources=None,
         preamble=(
             "You are a government source-selection evaluator. Weigh the deck "
-            "against deck-applicable Section M evaluation factors and weights."
+            "against the Section M evaluation factors and weights supplied below."
         ),
     ),
 )

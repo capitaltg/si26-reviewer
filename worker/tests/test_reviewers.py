@@ -587,6 +587,42 @@ def test_evaluator_skipped_when_no_m_records(conn, monkeypatch):
     assert all(row[0] != "evaluator" for row in _findings_rows(conn, analysis_id))
 
 
+def test_evaluator_runs_on_administrative_section_m_record(conn, monkeypatch):
+    # `applies_to` drifts between `deck` and `administrative` for the same Section
+    # M record across runs at temperature 0. The evaluator must not hinge on that
+    # label, or one flip silently drops the whole reviewer from the report.
+    analysis_id, _ = _package(conn, with_m=False)
+    _insert_requirement(
+        conn, analysis_id, "M", "M.3.4", "Factor 3 confidence rating.", 2,
+        applies_to="administrative", obligation_side="government",
+    )
+    messages = _fake_client(
+        monkeypatch,
+        [_FakeMessage("tool_use", _observation_input())],
+    )
+
+    reviewers.run_review(conn, analysis_id)
+
+    assert "M M.3.4" in messages.calls[-1]["messages"][0]["content"][0]["text"]
+    assert any(row[0] == "evaluator" for row in _findings_rows(conn, analysis_id))
+
+
+def test_evaluator_ignores_other_component_section_m_records(conn, monkeypatch):
+    # `other_component` is a real exclusion, not classifier drift: those records
+    # are another submission component's job, so they must not gate the evaluator.
+    analysis_id, _ = _package(conn, with_m=False)
+    _insert_requirement(
+        conn, analysis_id, "M", "M.cover", "Cover letter evaluation.", 2,
+        applies_to="other_component", obligation_side="government",
+    )
+    messages = _fake_client(monkeypatch, [_FakeMessage("tool_use", _observation_input())])
+
+    reviewers.run_review(conn, analysis_id)
+
+    assert len(messages.calls) == 1
+    assert all(row[0] != "evaluator" for row in _findings_rows(conn, analysis_id))
+
+
 def test_no_primary_records_skip_client_construction(conn, monkeypatch):
     analysis_id, _ = _package(conn, with_m=False)
     conn.execute("DELETE FROM requirements WHERE analysis_id = %s", (analysis_id,))
